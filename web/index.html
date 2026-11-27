@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tacho inteligente</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=VT323&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --chapa: #dfe3e0;      /* fondo gris chapa */
+      --grafito: #23282c;    /* texto */
+      --gris: #5d666c;       /* texto secundario */
+      --linea: #b9c0bc;
+      --verde: #2e7d4f;      /* con espacio */
+      --ambar: #c98a12;      /* intermedio */
+      --rojo: #b83a26;       /* lleno */
+      --placa: #1d3f86;      /* placa azul del módulo OLED */
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Atkinson Hyperlegible", Arial, sans-serif;
+      background: var(--chapa);
+      color: var(--grafito);
+      line-height: 1.5;
+      padding: 40px 20px 60px;
+    }
+    main { max-width: 720px; margin: 0 auto; }
+
+    h1 { font-size: 2.2rem; line-height: 1.1; }
+    .integrantes { color: var(--gris); margin-top: 6px; }
+    h2 { font-size: 1.3rem; margin: 44px 0 6px; }
+    .ayuda { color: var(--gris); margin-bottom: 16px; max-width: 60ch; }
+
+    /* ---------- Réplica del módulo OLED ---------- */
+    .modulo {
+      margin-top: 32px;
+      background: var(--placa);
+      border-radius: 10px;
+      padding: 14px 18px 18px;
+      max-width: 460px;
+      box-shadow: inset 0 0 0 2px #2a52a8;
+      position: relative;
+    }
+    .pines {
+      display: flex; justify-content: center; gap: 18px;
+      margin-bottom: 10px;
+    }
+    .pin { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+    .pin span:first-child {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #c9a44a; box-shadow: inset 0 0 0 3px #8c6f27;
+    }
+    .pin span:last-child { color: #dfe6f5; font-size: .62rem; letter-spacing: .02em; }
+    .pantalla {
+      background: #050607;
+      border-radius: 3px;
+      aspect-ratio: 2 / 1;
+      padding: 4.5% 5%;
+      font-family: "VT323", monospace;
+      color: #f4f7f5;
+      font-size: clamp(1.1rem, 4.4vw, 1.65rem);
+      line-height: 1.05;
+      display: flex; flex-direction: column; justify-content: space-between;
+      text-shadow: 0 0 4px rgba(255,255,255,.35);
+    }
+    .pantalla .titulo { display: flex; justify-content: space-between; border-bottom: 2px solid #f4f7f5; padding-bottom: 2px; }
+    .barra { border: 2px solid #f4f7f5; height: 1.1em; padding: 2px; }
+    .barra div { background: #f4f7f5; height: 100%; width: 0%; transition: width .6s; }
+    .modulo .etiqueta-modulo { color: #dfe6f5; font-size: .7rem; position: absolute; right: 18px; bottom: 2px; }
+
+    .resumen { margin-top: 24px; font-size: 1.15rem; max-width: 60ch; }
+    .resumen strong { font-weight: 700; }
+    .estado-lleno { color: var(--rojo); }
+    .estado-medio { color: var(--ambar); }
+    .estado-vacio { color: var(--verde); }
+
+    /* ---------- Gráfico y tabla ---------- */
+    .grafico { background: #f3f5f3; border: 1px solid var(--linea); padding: 14px; border-radius: 4px; }
+
+    table { width: 100%; border-collapse: collapse; background: #f3f5f3; border: 1px solid var(--linea); }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--linea); }
+    th { font-weight: 700; background: #e9ece9; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    th.num { text-align: right; }
+    .marca { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: 1px; }
+
+    footer { margin-top: 48px; color: var(--gris); font-size: .9rem; border-top: 1px solid var(--linea); padding-top: 14px; }
+    #conexion.error { color: var(--rojo); font-weight: 700; }
+
+    @media (max-width: 520px) {
+      body { padding: 28px 14px 40px; }
+      h1 { font-size: 1.8rem; }
+      th, td { padding: 8px; font-size: .92rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Tacho inteligente</h1>
+      <p class="integrantes">Examen final de Internet de las Cosas, ISEC. Almirón, Amadio y Francisconi.</p>
+    </header>
+
+    <!-- Lo mismo que muestra la pantalla del tacho, con los datos de la base -->
+    <div class="modulo" aria-label="Pantalla del tacho">
+      <div class="pines" aria-hidden="true">
+        <div class="pin"><span></span><span>GND</span></div>
+        <div class="pin"><span></span><span>VCC</span></div>
+        <div class="pin"><span></span><span>SCL</span></div>
+        <div class="pin"><span></span><span>SDA</span></div>
+      </div>
+      <div class="pantalla">
+        <div class="titulo"><span>TACHO INTELIGENTE</span><span id="oledWifi"></span></div>
+        <div id="oledDistancia">Esperando datos</div>
+        <div id="oledNivel">Capacidad: --%</div>
+        <div class="barra"><div id="oledBarra"></div></div>
+        <div id="oledMensaje">&nbsp;</div>
+      </div>
+      <span class="etiqueta-modulo">1.3 OLED I2C</span>
+    </div>
+
+    <p class="resumen" id="resumen">Todavía no llegaron mediciones del tacho.</p>
+
+    <h2>Cómo se fue llenando</h2>
+    <p class="ayuda">Las últimas 60 mediciones que guardó el ESP32. Se guarda una cada 30 segundos, o antes si el nivel cambia.</p>
+    <div class="grafico"><canvas id="graficoNivel" height="150"></canvas></div>
+
+    <h2>Aperturas y bloqueos de la tapa</h2>
+    <p class="ayuda">Cada vez que alguien aprieta el pulsador queda registrado. Si el tacho está lleno, la tapa no se abre.</p>
+    <table>
+      <thead><tr><th>Fecha y hora</th><th>Qué pasó</th><th class="num">Distancia</th></tr></thead>
+      <tbody id="tablaEventos"><tr><td colspan="3">Todavía no se usó la tapa.</td></tr></tbody>
+    </table>
+
+    <footer>
+      <p id="conexion">Conectando con la base de datos...</p>
+      <p>Datos guardados en Supabase por el ESP32-S3. La página se actualiza sola cada 5 segundos.</p>
+    </footer>
+  </main>
+
+  <script>
+    // ================================================================
+    // Conexión con Supabase. Es la misma clave pública que usa el ESP32:
+    // la base de datos solo le permite leer y agregar registros.
+    // ================================================================
+    const SUPABASE_URL = "https://eziixrgiylgtlogvzwei.supabase.co";
+    const SUPABASE_CLAVE = "sb_publishable_maR2-F0iGmQSIB7WFvdx3Q_tGbgD7fa";
+    const ACTUALIZAR_CADA = 5000;
+
+    const COLOR_ESTADO = {
+      "LLENO": "#b83a26",
+      "Nivel intermedio": "#c98a12",
+      "Con espacio": "#2e7d4f",
+      "Sin medicion": "#5d666c"
+    };
+    const EVENTOS = {
+      "apertura": { texto: "Se abrió la tapa", color: "#2e7d4f" },
+      "bloqueo_lleno": { texto: "No se abrió: tacho lleno", color: "#b83a26" },
+      "bloqueo_sin_medicion": { texto: "No se abrió: el sensor no midió", color: "#5d666c" }
+    };
+
+    // Pide datos a la API REST de Supabase
+    async function consultar(tabla, parametros) {
+      const respuesta = await fetch(`${SUPABASE_URL}/rest/v1/${tabla}?${parametros}`, {
+        headers: { apikey: SUPABASE_CLAVE, Prefer: "count=exact" }
+      });
+      if (!respuesta.ok) throw new Error(`La base de datos respondió ${respuesta.status}`);
+      const total = Number((respuesta.headers.get("content-range") || "/0").split("/")[1]) || 0;
+      return { datos: await respuesta.json(), total };
+    }
+
+    const fechaHora = (f) => new Date(f).toLocaleString("es-AR", {
+      day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
+    });
+    const hace = (f) => {
+      const s = Math.max(0, Math.round((Date.now() - new Date(f)) / 1000));
+      if (s < 60) return `hace ${s} segundos`;
+      if (s < 3600) return `hace ${Math.round(s / 60)} minutos`;
+      return `hace ${Math.round(s / 3600)} horas`;
+    };
+    const veces = (n) => n === 1 ? "1 vez" : `${n} veces`;
+
+    // Gráfico de barras: cada barra es una medición, con el color del estado
+    const grafico = new Chart(document.getElementById("graficoNivel"), {
+      type: "bar",
+      data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderRadius: 2 }] },
+      options: {
+        animation: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.raw}% lleno` } } },
+        scales: {
+          y: { min: 0, max: 100, ticks: { color: "#5d666c", callback: v => v + "%" }, grid: { color: "#d3d8d5" } },
+          x: { ticks: { color: "#5d666c", maxTicksLimit: 6 }, grid: { display: false } }
+        }
+      }
+    });
+
+    // Copia lo que muestra la pantalla OLED del tacho
+    function mostrarPantalla(m) {
+      const lleno = m.estado === "LLENO";
+      document.getElementById("oledWifi").textContent = "W";
+      document.getElementById("oledDistancia").textContent = `Distancia: ${Number(m.distancia_cm).toFixed(1)} cm`;
+      document.getElementById("oledNivel").textContent = `Capacidad: ${m.nivel_pct}%`;
+      document.getElementById("oledBarra").style.width = `${m.nivel_pct}%`;
+      document.getElementById("oledMensaje").textContent =
+        lleno ? "LLENO! VACIAR TACHO" : m.estado === "Nivel intermedio" ? "Nivel intermedio" : "Hay espacio disponible";
+    }
+
+    function mostrarResumen(m, aperturas, bloqueos) {
+      const clase = m.estado === "LLENO" ? "estado-lleno" : m.estado === "Nivel intermedio" ? "estado-medio" : "estado-vacio";
+      const estado = m.estado === "LLENO" ? "está lleno" : m.estado === "Nivel intermedio" ? `está al ${m.nivel_pct}%` : "tiene espacio";
+      document.getElementById("resumen").innerHTML =
+        `El tacho <strong class="${clase}">${estado}</strong> (última medición ${hace(m.creado_en)}). ` +
+        `En las últimas 24 horas la tapa se abrió ${veces(aperturas)} y se bloqueó ${veces(bloqueos)}.`;
+    }
+
+    function mostrarEventos(eventos) {
+      const tabla = document.getElementById("tablaEventos");
+      if (!eventos.length) {
+        tabla.innerHTML = '<tr><td colspan="3">Todavía no se usó la tapa.</td></tr>';
+        return;
+      }
+      tabla.innerHTML = eventos.map(e => {
+        const ev = EVENTOS[e.tipo] || { texto: e.tipo, color: "#5d666c" };
+        const dist = e.distancia_cm == null ? "-" : `${Number(e.distancia_cm).toFixed(1)} cm`;
+        return `<tr><td>${fechaHora(e.creado_en)}</td><td><span class="marca" style="background:${ev.color}"></span>${ev.texto}</td><td class="num">${dist}</td></tr>`;
+      }).join("");
+    }
+
+    async function actualizar() {
+      const conexion = document.getElementById("conexion");
+      try {
+        const desde = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+        const [mediciones, eventos, aperturas, bloqueos] = await Promise.all([
+          consultar("mediciones", "select=*&order=creado_en.desc&limit=60"),
+          consultar("eventos", "select=*&order=creado_en.desc&limit=20"),
+          consultar("eventos", `select=id&tipo=eq.apertura&creado_en=gte.${desde}&limit=1`),
+          consultar("eventos", `select=id&tipo=neq.apertura&creado_en=gte.${desde}&limit=1`)
+        ]);
+
+        const ultima = mediciones.datos[0];
+        if (ultima) {
+          mostrarPantalla(ultima);
+          mostrarResumen(ultima, aperturas.total, bloqueos.total);
+        }
+        mostrarEventos(eventos.datos);
+
+        const ordenadas = [...mediciones.datos].reverse();
+        grafico.data.labels = ordenadas.map(m => new Date(m.creado_en).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
+        grafico.data.datasets[0].data = ordenadas.map(m => m.nivel_pct);
+        grafico.data.datasets[0].backgroundColor = ordenadas.map(m => COLOR_ESTADO[m.estado] || "#5d666c");
+        grafico.update();
+
+        conexion.className = "";
+        conexion.textContent = `Conectado con la base de datos. Actualizado a las ${new Date().toLocaleTimeString("es-AR")}.`;
+      } catch (error) {
+        conexion.className = "error";
+        conexion.textContent = "No se pudo leer la base de datos. Revisá la conexión a internet; la página vuelve a intentar sola.";
+        console.error(error);
+      }
+    }
+
+    actualizar();
+    setInterval(actualizar, ACTUALIZAR_CADA);
+  </script>
+</body>
+</html>
