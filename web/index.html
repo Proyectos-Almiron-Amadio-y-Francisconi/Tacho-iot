@@ -18,7 +18,18 @@
 
     /* estado en grande */
     #estado { font-size: clamp(2.2rem, 9vw, 3.6rem); font-weight: bold; margin: 0; }
-    #detalle { font-size: 1.1rem; margin: 6px 0 18px; color: #444; }
+    #detalle { font-size: 1.1rem; margin: 6px 0 10px; color: #444; }
+
+    /* estado de la tapa */
+    #tapa {
+      display: inline-block;
+      margin: 0 0 18px;
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-weight: bold;
+      color: #fff;
+      background: #555;
+    }
 
     /* barra gigante */
     .barra {
@@ -76,6 +87,7 @@
 
     <p id="estado" class="gris">Cargando...</p>
     <p id="detalle">Esperando datos del tacho.</p>
+    <p id="tapa">Tapa: -</p>
 
     <div class="barra"><div id="relleno"></div></div>
     <div class="porcentaje">
@@ -126,6 +138,13 @@
       return "rojo";
     }
 
+    function mostrarTapa(texto, color) {
+      const tapa = document.getElementById("tapa");
+      tapa.textContent = texto;
+      tapa.style.background = color;
+      tapa.style.display = texto ? "inline-block" : "none";
+    }
+
     function mostrarEstado(texto, clase, detalle) {
       const estado = document.getElementById("estado");
       estado.textContent = texto;
@@ -148,6 +167,7 @@
       if (segundos >= SIN_DATOS_DESPUES_DE) {
         mostrarEstado("Sin conexión", "gris", "El tacho no está mandando datos. Revisá que esté prendido y con WiFi.");
         relleno.style.background = "#bbb";
+        mostrarTapa("", "");
         return;
       }
 
@@ -160,6 +180,13 @@
         relleno.style.background = COLORES[colorSegun(nivel)];
         document.getElementById("numero").textContent = nivel + "%";
       }
+
+      // cómo está la tapa
+      if (ultimo.modo === "vaciado") mostrarTapa("Tapa abierta para vaciar", "#1f5fbf");
+      else if (ultimo.modo === "tapa_abierta") mostrarTapa("Tapa abierta", "#23863f");
+      else if (ultimo.modo === "sin_medicion") mostrarTapa("Tapa bloqueada: el sensor no mide", "#777");
+      else if (nivel >= 90) mostrarTapa("Tapa bloqueada", "#c62828");
+      else mostrarTapa("Tapa cerrada: se abre con el botón", "#555");
 
       // el texto grande
       if (ultimo.modo === "vaciado") {
