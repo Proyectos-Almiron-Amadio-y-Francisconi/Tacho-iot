@@ -1,170 +1,148 @@
-/*
-  ==========================================================================
-  TACHO DE BASURA INTELIGENTE - ESP32-S3
-  Examen final de Internet de las Cosas - ISEC
-  Integrantes: Almirón, Amadio, Francisconi
-  ==========================================================================
+// Tacho de basura inteligente - ESP32-S3
+// Internet de las Cosas - ISEC
+// Almirón, Amadio, Francisconi
+//
+// Mide el nivel de llenado con un sensor ultrasonico, lo muestra en una
+// pantalla OLED y abre la tapa con un servo al apretar el boton.
+// Si el tacho esta lleno bloquea la tapa. Por WiFi guarda las mediciones
+// y los eventos en Supabase, y una pagina web los muestra.
 
-  Qué hace el programa:
-  1. Mide la distancia hasta los residuos con el sensor ultrasónico HC-SR04
-     y calcula el porcentaje de llenado del tacho.
-  2. Muestra el estado en la pantalla OLED (distancia, porcentaje y una
-     barra de llenado).
-  3. Al presionar el pulsador abre la tapa con el servomotor y la cierra a
-     los 3 segundos. Si el tacho está lleno o el sensor no mide, la apertura
-     se bloquea.
-  4. Se conecta por WiFi y guarda los datos en una base de datos Supabase:
-       - tabla "mediciones": distancia, porcentaje y estado del tacho.
-       - tabla "eventos": cada apertura y cada bloqueo de la tapa.
-     Una página web lee esa base de datos y muestra la información.
+// ---------- LIBRERIAS ----------
+#include <Arduino.h>
+#include <Wire.h>              // comunicacion I2C con la pantalla
+#include <U8g2lib.h>           // dibujar texto y graficos en la pantalla OLED
+#include <ESP32Servo.h>        // manejar el servo con la señal PWM del ESP32
+#include <WiFi.h>              // conectarse a la red WiFi
+#include <WiFiClientSecure.h>  // conexion HTTPS (Supabase usa https)
+#include <HTTPClient.h>        // mandar los datos con pedidos HTTP POST
 
-  Si no hay WiFi, el tacho sigue funcionando igual (mide, muestra y abre la
-  tapa); solo deja de guardar los datos hasta que se recupere la conexión.
-*/
+// ---------- CONFIGURACION DE RED Y BASE DE DATOS ----------
+// WiFi: primero prueba la red de la facultad y, si no conecta, el celular
+const char* WIFI_NOMBRES[] = {"ISEC WF", "AMADIO_WIFI"};
+const char* WIFI_CLAVES[] = {"isec2020", "12345678"};
+const int CANTIDAD_REDES = 2;
 
-// ==========================================================================
-// 1. LIBRERÍAS
-// ==========================================================================
-#include <Arduino.h>           // Funciones básicas de Arduino para el ESP32
-#include <Wire.h>              // Comunicación I2C (la usa la pantalla OLED)
-#include <U8g2lib.h>           // Control de la pantalla OLED (texto y dibujos)
-#include <ESP32Servo.h>        // Control del servomotor con PWM en el ESP32
-#include <WiFi.h>              // Conexión a la red WiFi
-#include <WiFiClientSecure.h>  // Conexión segura HTTPS
-#include <HTTPClient.h>        // Envío de peticiones HTTP a la API de Supabase
-
-// ==========================================================================
-// 2. CONFIGURACIÓN DE WIFI Y BASE DE DATOS
-// ==========================================================================
-// Red WiFi. "Wokwi-GUEST" es la red del simulador Wokwi (no lleva clave).
-// Para el prototipo físico, reemplazar por el nombre y la clave de la red.
-const char* WIFI_NOMBRE = "Wokwi-GUEST";
-const char* WIFI_CLAVE = "";
-
-// Datos del proyecto en Supabase.
-// La clave "publishable" es pública: la base de datos solo permite a esta
-// clave AGREGAR y LEER registros, nunca modificarlos ni borrarlos.
+// Supabase: direccion del proyecto y clave publica (solo permite agregar y leer)
 const char* SUPABASE_URL = "https://eziixrgiylgtlogvzwei.supabase.co";
 const char* SUPABASE_CLAVE = "sb_publishable_maR2-F0iGmQSIB7WFvdx3Q_tGbgD7fa";
 
-// Cada cuánto se guarda una medición aunque el nivel no cambie (milisegundos).
-const unsigned long INTERVALO_ENVIO = 30000;  // 30 segundos
+const unsigned long INTERVALO_ENVIO = 30000;  // guarda cada 30 seg
+const int CAMBIO_MINIMO_NIVEL = 5;            // o si el nivel cambia 5%
+const unsigned long INTERVALO_PANTALLA = 15000;  // la web recibe la pantalla cada 15 seg, o al momento si cambia
 
-// Cambio mínimo de llenado (en %) para guardar una medición antes de tiempo.
-const int CAMBIO_MINIMO_NIVEL = 5;
+// ---------- COMPONENTES Y PINES ----------
+// Pantalla OLED 1.3" (driver SH1106) por I2C
+U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
 
-// ==========================================================================
-// 3. PANTALLA OLED SH1106 128x64 (I2C)
-// ==========================================================================
-// La pantalla del prototipo es de 1.3" con controlador SH1106.
-// En el simulador Wokwi se usa una SSD1306: para simular, cambiar la línea
-// por U8G2_SSD1306_128X64_NONAME_F_HW_I2C.
-U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(
-  U8G2_R0,       // Sin rotación
-  U8X8_PIN_NONE  // La pantalla no usa pin de reset
-);
+// Pines
+const int TRIG_PIN = 4;
+const int ECHO_PIN = 5;
+const int BUTTON_PIN = 6;
+const int SERVO_PIN = 7;
+const int SDA_PIN = 8;
+const int SCL_PIN = 9;
 
-// ==========================================================================
-// 4. PINES DEL ESP32-S3
-// ==========================================================================
-const int TRIG_PIN = 4;    // Sensor HC-SR04: emite el pulso ultrasónico
-const int ECHO_PIN = 5;    // Sensor HC-SR04: recibe el eco
-const int BUTTON_PIN = 6;  // Pulsador para pedir la apertura de la tapa
-const int SERVO_PIN = 7;   // Señal PWM del servomotor
-const int SDA_PIN = 8;     // Datos I2C de la pantalla
-const int SCL_PIN = 9;     // Reloj I2C de la pantalla
+// Medidas del tacho en cm (casita, sensor en el techo)
+const float ALTURA_VACIO = 9.5;
+const float DISTANCIA_LLENO = 3.0;  // a esta distancia el tacho esta al 100%
 
-// ==========================================================================
-// 5. MEDIDAS DEL TACHO
-// ==========================================================================
-// Distancias en centímetros, medidas desde el sensor (pegado abajo de la
-// tapa) hacia el fondo. Ajustar si se cambia de tacho.
-// Prototipo: tacho de plástico de 24 x 27 x 36 cm.
-const float ALTURA_VACIO = 32.0;    // Distancia al fondo con el tacho vacío
-const float DISTANCIA_LLENO = 8.0;  // Por debajo de esto, el tacho está lleno
-
-// ==========================================================================
-// 6. CONFIGURACIÓN DEL SERVO
-// ==========================================================================
+// Servo
 Servo servoTapa;
+const int TAPA_CERRADA = 10;   // no 0, para que no empuje contra su tope
+const int TAPA_ABIERTA = 65;
+const unsigned long TIEMPO_TAPA_ABIERTA = 5000;
+int anguloServo = TAPA_CERRADA;
+const unsigned long TIEMPO_PULSACION_LARGA = 2000;  // mantener 2 seg = modo vaciado
 
-const int TAPA_CERRADA = 0;    // Ángulo del servo con la tapa cerrada
-const int TAPA_ABIERTA = 90;   // Ángulo del servo con la tapa abierta
-const unsigned long TIEMPO_TAPA_ABIERTA = 3000;  // 3 segundos abierta
+// ---------- VARIABLES DE ESTADO ----------
+// guardan como esta el tacho en cada momento
+float distancia = -1;      // en cm, -1 = el sensor no midio
+int nivelLlenado = 0;      // porcentaje de 0 a 100
+String estadoTacho = "";
+bool tapaAbierta = false;
+bool modoVaciado = false;  // tapa abierta para sacar la bolsa
 
-// ==========================================================================
-// 7. VARIABLES DEL TACHO
-// ==========================================================================
-float distancia = -1;    // Última distancia medida (-1 = sin medición)
-int nivelLlenado = 0;    // Porcentaje de llenado (0 a 100)
+// ---------- BOTON (INTERRUPCION) ----------
+// el boton se detecta con una interrupcion: aunque el ESP32 este ocupado
+// mandando datos por WiFi, la apretada queda anotada y no se pierde
+volatile bool botonApretado = false;
+volatile unsigned long momentoApretado = 0;
 
-String estadoTacho = "";  // Texto del estado: "Con espacio", "LLENO", etc.
-String colorEstado = "";  // Color asociado al estado (para la interfaz)
-
-bool aperturaPermitida = false;  // Si la última pulsación pudo abrir la tapa
-bool tapaAbierta = false;        // Si la tapa está abierta en este momento
-
-// Variables para decidir cuándo guardar una medición
-unsigned long ultimoEnvio = 0;  // Momento del último envío (millis)
-int ultimoNivelEnviado = -1;    // Porcentaje enviado la última vez
-
-// ==========================================================================
-// 8. FUNCIONES PERSONALIZADAS
-// ==========================================================================
-
-// --------------------------------------------------------------------------
-// conectarWiFi(): intenta conectarse a la red durante 10 segundos como
-// máximo. Si no lo logra, el programa sigue sin conexión.
-// --------------------------------------------------------------------------
-void conectarWiFi() {
-  Serial.print("Conectando a WiFi");
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_NOMBRE, WIFI_CLAVE);
-
-  unsigned long inicio = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - inicio < 10000) {
-    delay(500);
-    Serial.print(".");
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("\nWiFi conectado. IP: ");
-    Serial.println(WiFi.localIP());
-  } else {
-    Serial.println("\nSin WiFi: el tacho funciona sin guardar datos.");
+void IRAM_ATTR alApretarBoton() {
+  if (!botonApretado) {
+    botonApretado = true;
+    momentoApretado = millis();
   }
 }
 
-// --------------------------------------------------------------------------
-// enviarASupabase(): guarda un registro en una tabla de la base de datos.
-// Usa la API REST de Supabase: una petición HTTP POST con los datos en
-// formato JSON. Devuelve true si se guardó bien.
-// --------------------------------------------------------------------------
+// control de cuando se guarda una medicion en el historial
+unsigned long ultimoEnvio = 0;
+int ultimoNivelEnviado = -1;
+
+// lo ultimo que se mando de la pantalla a la web
+unsigned long ultimoEnvioPantalla = 0;
+String ultimoModoPantalla = "";
+String ultimoEstadoPantalla = "";
+int ultimoNivelPantalla = -1;
+
+// ---------- FUNCIONES DE RED ----------
+
+// prueba cada red durante 10 seg; si ninguna conecta, el tacho sigue andando sin WiFi
+void conectarWiFi() {
+  WiFi.mode(WIFI_STA);
+
+  for (int i = 0; i < CANTIDAD_REDES; i++) {
+    Serial.print("Conectando a ");
+    Serial.print(WIFI_NOMBRES[i]);
+    WiFi.begin(WIFI_NOMBRES[i], WIFI_CLAVES[i]);
+
+    // espera 10 seg como maximo por cada red
+    unsigned long inicio = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - inicio < 10000) {
+      delay(500);
+      Serial.print(".");
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.print("\nConectado. IP: ");
+      Serial.println(WiFi.localIP());
+      return;
+    }
+
+    Serial.println("\nNo conecto, pruebo la siguiente");
+    WiFi.disconnect();
+  }
+
+  Serial.println("No se pudo conectar a ninguna red, sigue sin WiFi");
+}
+
+// manda un registro (en formato JSON) a una tabla de Supabase por HTTP POST.
+// devuelve true si se guardo (respuesta 2xx)
 bool enviarASupabase(const char* tabla, const String& json) {
-  // Sin conexión no se puede enviar; se intenta reconectar en segundo plano
   if (WiFi.status() != WL_CONNECTED) {
     WiFi.reconnect();
     return false;
   }
 
   WiFiClientSecure cliente;
-  cliente.setInsecure();  // No valida el certificado (simplifica el prototipo)
+  cliente.setInsecure();
+
+  String url = String(SUPABASE_URL) + "/rest/v1/" + tabla;
+  if (strcmp(tabla, "pantalla") == 0) {
+    url += "?on_conflict=id";  // si la fila ya existe, la pisa
+  }
 
   HTTPClient http;
-  String url = String(SUPABASE_URL) + "/rest/v1/" + tabla;
   http.begin(cliente, url);
-  http.setTimeout(5000);
-
-  // Encabezados que pide Supabase: la clave y el tipo de dato enviado
+  http.setTimeout(3000);
   http.addHeader("apikey", SUPABASE_CLAVE);
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("Prefer", "return=minimal");  // No devolver el registro
+  http.addHeader("Prefer", "resolution=merge-duplicates,return=minimal");
 
   int codigo = http.POST(json);
   http.end();
 
-  // 201 = registro creado correctamente
-  if (codigo == 201) {
+  if (codigo >= 200 && codigo < 300) {
     Serial.print("Guardado en ");
     Serial.println(tabla);
     return true;
@@ -172,15 +150,12 @@ bool enviarASupabase(const char* tabla, const String& json) {
 
   Serial.print("Error al guardar en ");
   Serial.print(tabla);
-  Serial.print(". Código HTTP: ");
+  Serial.print(": ");
   Serial.println(codigo);
   return false;
 }
 
-// --------------------------------------------------------------------------
-// guardarMedicion(): arma el JSON con la medición actual y lo envía a la
-// tabla "mediciones".
-// --------------------------------------------------------------------------
+// guarda distancia, nivel y estado en la tabla mediciones (historial)
 void guardarMedicion() {
   String json = "{\"distancia_cm\":" + String(distancia, 1) +
                 ",\"nivel_pct\":" + String(nivelLlenado) +
@@ -189,17 +164,12 @@ void guardarMedicion() {
   if (enviarASupabase("mediciones", json)) {
     ultimoNivelEnviado = nivelLlenado;
   }
-  // Aunque falle, se reinicia el contador para no reintentar en cada ciclo
   ultimoEnvio = millis();
 }
 
-// --------------------------------------------------------------------------
-// guardarEvento(): registra en la tabla "eventos" una apertura de la tapa
-// o un bloqueo (tacho lleno o sensor sin medición).
-// --------------------------------------------------------------------------
+// tipo: apertura, vaciado, bloqueo_lleno o bloqueo_sin_medicion
 void guardarEvento(const char* tipo) {
   String json = "{\"tipo\":\"" + String(tipo) + "\"";
-
   if (distancia >= 0) {
     json += ",\"distancia_cm\":" + String(distancia, 1);
   }
@@ -208,85 +178,129 @@ void guardarEvento(const char* tipo) {
   enviarASupabase("eventos", json);
 }
 
-// --------------------------------------------------------------------------
-// medirDistancia(): dispara el sensor HC-SR04 y calcula la distancia en cm.
-// El sensor emite un pulso de ultrasonido y mide cuánto tarda en volver el
-// eco. Distancia = tiempo x velocidad del sonido (0,0343 cm/µs) / 2
-// (se divide por 2 porque el sonido va y vuelve).
-// Devuelve -1 si no recibe eco.
-// --------------------------------------------------------------------------
-float medirDistancia() {
-  // Pulso de 10 µs en TRIG para iniciar la medición
+// que esta mostrando la pantalla en este momento
+String modoPantalla() {
+  if (modoVaciado) return "vaciado";
+  if (distancia < 0) return "sin_medicion";
+  if (tapaAbierta) return "tapa_abierta";
+  return "normal";
+}
+
+// pisa la unica fila de la tabla pantalla, asi la web muestra lo mismo que el tacho
+void enviarPantalla() {
+  String modo = modoPantalla();
+  String json = "{\"id\":1,\"modo\":\"" + modo + "\"";
+  if (distancia >= 0) {
+    json += ",\"distancia_cm\":" + String(distancia, 1) +
+            ",\"nivel_pct\":" + String(nivelLlenado) +
+            ",\"estado\":\"" + estadoTacho + "\"";
+  } else {
+    json += ",\"distancia_cm\":null,\"nivel_pct\":null,\"estado\":null";
+  }
+  json += "}";
+
+  enviarASupabase("pantalla", json);
+  ultimoEnvioPantalla = millis();
+  ultimoModoPantalla = modo;
+  ultimoEstadoPantalla = estadoTacho;
+  ultimoNivelPantalla = nivelLlenado;
+}
+
+// ---------- SENSOR ULTRASONICO ----------
+
+// manda un pulso de 10 microsegundos por TRIG y mide cuanto tarda el eco en ECHO
+float medirUnaVez() {
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  // Tiempo en µs que el pin ECHO queda en alto (máximo 30 ms de espera)
   long duracion = pulseIn(ECHO_PIN, HIGH, 30000);
-
   if (duracion == 0) {
-    return -1;  // No volvió el eco: medición inválida
+    return -1;  // no hubo eco
   }
 
+  // velocidad del sonido 0.0343 cm/us, dividido 2 porque va y vuelve
   return duracion * 0.0343 / 2.0;
 }
 
-// --------------------------------------------------------------------------
-// actualizarEstado(): a partir de la distancia calcula el porcentaje de
-// llenado y el estado del tacho.
-//   - Sin medición:            "Sin medicion"
-//   - Menos de DISTANCIA_LLENO: "LLENO" (100 %)
-//   - Hasta ALTURA_VACIO:       "Nivel intermedio" (porcentaje proporcional)
-//   - Más que ALTURA_VACIO:     "Con espacio" (0 %)
-// --------------------------------------------------------------------------
+// Mide 5 veces y se queda con la del medio, asi un rebote suelto no cambia el nivel
+float medirDistancia() {
+  float lecturas[5];
+  int cantidad = 0;
+
+  for (int i = 0; i < 5; i++) {
+    float d = medirUnaVez();
+    if (d > 0) {
+      lecturas[cantidad] = d;
+      cantidad++;
+    }
+    delay(30);
+  }
+
+  if (cantidad == 0) {
+    return -1;
+  }
+
+  // ordeno de menor a mayor
+  for (int i = 0; i < cantidad - 1; i++) {
+    for (int j = i + 1; j < cantidad; j++) {
+      if (lecturas[j] < lecturas[i]) {
+        float aux = lecturas[i];
+        lecturas[i] = lecturas[j];
+        lecturas[j] = aux;
+      }
+    }
+  }
+
+  return lecturas[cantidad / 2];
+}
+
+// ---------- ESTADO DEL TACHO ----------
+// 0-29% con espacio, 30-59% intermedio, 60-89% casi lleno, 90% o mas lleno
 void actualizarEstado() {
   if (distancia < 0) {
     estadoTacho = "Sin medicion";
-    colorEstado = "GRIS";
     nivelLlenado = 0;
+    return;
   }
-  else if (distancia < DISTANCIA_LLENO) {
-    estadoTacho = "LLENO";
-    colorEstado = "ROJO";
-    nivelLlenado = 100;
-  }
-  else if (distancia <= ALTURA_VACIO) {
-    estadoTacho = "Nivel intermedio";
-    colorEstado = "AMARILLO";
 
-    // Regla de tres: cuánto del espacio útil está ocupado
-    nivelLlenado = (int)(
-      (ALTURA_VACIO - distancia) / (ALTURA_VACIO - DISTANCIA_LLENO) * 100.0
-    );
-    nivelLlenado = constrain(nivelLlenado, 0, 100);
-  }
-  else {
+  // regla de tres entre vacio (0%) y lleno (100%)
+  nivelLlenado = (ALTURA_VACIO - distancia) / (ALTURA_VACIO - DISTANCIA_LLENO) * 100;
+  nivelLlenado = constrain(nivelLlenado, 0, 100);
+
+  if (nivelLlenado >= 90) {
+    estadoTacho = "LLENO";
+  } else if (nivelLlenado >= 60) {
+    estadoTacho = "Casi lleno";
+  } else if (nivelLlenado >= 30) {
+    estadoTacho = "Nivel intermedio";
+  } else {
     estadoTacho = "Con espacio";
-    colorEstado = "VERDE";
-    nivelLlenado = 0;
   }
 }
 
-// --------------------------------------------------------------------------
-// mostrarPantalla(): dibuja en la OLED el título, la distancia, el
-// porcentaje, una barra de llenado y un mensaje según el estado.
-// --------------------------------------------------------------------------
+// ---------- PANTALLA OLED ----------
+// dibuja la pantalla segun el estado: modo vaciado, sin medicion o normal
 void mostrarPantalla() {
   u8g2.clearBuffer();
-
-  // Título y línea separadora
   u8g2.setFont(u8g2_font_6x12_tf);
   u8g2.drawStr(0, 10, "TACHO INTELIGENTE");
   u8g2.drawHLine(0, 13, 128);
 
-  // Indicador de WiFi en la esquina superior derecha
   if (WiFi.status() == WL_CONNECTED) {
     u8g2.drawStr(110, 10, "W");
   }
 
-  // Si el sensor no mide, se avisa y no se dibuja el resto
+  if (modoVaciado && distancia < 0) {
+    u8g2.drawStr(0, 28, "MODO VACIADO");
+    u8g2.drawStr(0, 43, "Sacar la bolsa");
+    u8g2.drawStr(0, 58, "Apretar para cerrar");
+    u8g2.sendBuffer();
+    return;
+  }
+
   if (distancia < 0) {
     u8g2.drawStr(0, 28, "Sin medicion valida");
     u8g2.drawStr(0, 43, "Revisar sensor");
@@ -294,168 +308,208 @@ void mostrarPantalla() {
     return;
   }
 
-  // Distancia medida
-  char textoDistancia[24];
-  snprintf(textoDistancia, sizeof(textoDistancia),
-           "Distancia: %.1f cm", distancia);
-  u8g2.drawStr(0, 25, textoDistancia);
-
-  // Porcentaje de llenado
-  char textoNivel[24];
-  snprintf(textoNivel, sizeof(textoNivel),
-           "Capacidad: %d%%", nivelLlenado);
-  u8g2.drawStr(0, 38, textoNivel);
-
-  // Barra de llenado: un marco y un relleno proporcional al porcentaje
-  const int barraX = 3;
-  const int barraY = 42;
-  const int barraAncho = 122;
-  const int barraAlto = 12;
-
-  u8g2.drawFrame(barraX, barraY, barraAncho, barraAlto);
-
-  int anchoRelleno = (barraAncho - 4) * nivelLlenado / 100;
-  if (anchoRelleno > 0) {
-    u8g2.drawBox(barraX + 2, barraY + 2, anchoRelleno, barraAlto - 4);
+  char texto[24];
+  if (modoVaciado) {
+    u8g2.drawStr(0, 25, "MODO VACIADO");
+  } else {
+    snprintf(texto, sizeof(texto), "Distancia: %.1f cm", distancia);
+    u8g2.drawStr(0, 25, texto);
   }
 
-  // Mensaje inferior según el estado
-  if (distancia < DISTANCIA_LLENO) {
+  snprintf(texto, sizeof(texto), "Capacidad: %d%%", nivelLlenado);
+  u8g2.drawStr(0, 38, texto);
+
+  // barra de llenado
+  u8g2.drawFrame(3, 42, 122, 12);
+  int relleno = 118 * nivelLlenado / 100;
+  if (relleno > 0) {
+    u8g2.drawBox(5, 44, relleno, 8);
+  }
+
+  if (modoVaciado) {
+    u8g2.drawStr(0, 63, "Apretar para cerrar");
+  } else if (estadoTacho == "LLENO") {
     u8g2.drawStr(0, 63, "LLENO! VACIAR TACHO");
-  }
-  else if (tapaAbierta) {
+  } else if (tapaAbierta) {
     u8g2.drawStr(0, 63, "Tapa abierta");
-  }
-  else if (distancia <= ALTURA_VACIO) {
+  } else if (estadoTacho == "Casi lleno") {
+    u8g2.drawStr(0, 63, "Casi lleno");
+  } else if (estadoTacho == "Nivel intermedio") {
     u8g2.drawStr(0, 63, "Nivel intermedio");
-  }
-  else {
+  } else {
     u8g2.drawStr(0, 63, "Hay espacio disponible");
   }
 
   u8g2.sendBuffer();
 }
 
-// --------------------------------------------------------------------------
-// controlarTapa(): revisa el pulsador. Si se presionó:
-//   - Tacho lleno o sin medición: bloquea la apertura y registra el evento.
-//   - Si hay espacio: abre la tapa, espera 3 segundos, la cierra y registra
-//     la apertura.
-// --------------------------------------------------------------------------
+// ---------- SERVO Y TAPA ----------
+
+// con la tapa cerrada el servo se apaga: no zumba ni gasta corriente.
+// deja el pin de la señal en 0 para que el servo no agarre ruido
+void apagarServo() {
+  servoTapa.detach();
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW);
+}
+
+// mueve el servo de a 1 grado para que la tapa se mueva suave
+// y no pida mucha corriente de golpe
+void moverServo(int destino) {
+  if (!servoTapa.attached()) {
+    servoTapa.attach(SERVO_PIN, 500, 2400);
+    servoTapa.write(anguloServo);
+  }
+
+  int paso = (destino > anguloServo) ? 1 : -1;
+  while (anguloServo != destino) {
+    anguloServo += paso;
+    servoTapa.write(anguloServo);
+    delay(10);
+  }
+
+  if (destino == TAPA_CERRADA) {
+    delay(300);
+    apagarServo();
+  }
+}
+
+// espera a que suelten el boton y recien ahi acepta otra apretada
+void esperarQueSuelte() {
+  while (digitalRead(BUTTON_PIN) == LOW) {
+    delay(10);
+  }
+  delay(50);               // espera que deje de rebotar
+  botonApretado = false;   // recien ahi acepta otra apretada
+}
+
+// apretar corto: abre 5 seg si hay lugar
+// mantener 2 seg: modo vaciado, abre aunque este lleno y queda abierta
 void controlarTapa() {
-  // El pulsador usa resistencia pull-up interna: presionado = LOW
-  if (digitalRead(BUTTON_PIN) != LOW) {
+  if (!botonApretado) return;
+
+  // si esta en modo vaciado, apretar cierra la tapa
+  if (modoVaciado) {
+    Serial.println("Fin del vaciado, cerrando tapa");
+    moverServo(TAPA_CERRADA);
+    modoVaciado = false;
+    tapaAbierta = false;
+    esperarQueSuelte();
+    delay(500);
     return;
   }
 
-  // Antirrebote: esperar y confirmar que sigue presionado
-  delay(30);
-  if (digitalRead(BUTTON_PIN) != LOW) {
-    return;
-  }
-
-  // Bloquear si el tacho está lleno o el sensor no mide
-  if (distancia < 0 || distancia < DISTANCIA_LLENO) {
-    aperturaPermitida = false;
-
-    if (distancia >= 0) {
-      Serial.println("TACHO LLENO: vaciar antes de abrir.");
-      guardarEvento("bloqueo_lleno");
+  // ver cuanto tiempo lo mantiene apretado, contando desde que lo apreto.
+  // con INPUT_PULLUP, apretado = LOW. Solo lo cuenta como suelto si queda
+  // 100 ms sin apretar, asi el rebote del boton no corta la cuenta
+  int msSuelto = 0;
+  while (millis() - momentoApretado < TIEMPO_PULSACION_LARGA && msSuelto < 100) {
+    if (digitalRead(BUTTON_PIN) == HIGH) {
+      msSuelto += 10;
     } else {
-      Serial.println("Sin medicion valida. Tapa bloqueada.");
-      guardarEvento("bloqueo_sin_medicion");
+      msSuelto = 0;
     }
+    delay(10);
+  }
+
+  // si llego a los 2 seg y lo sigue apretando, es pulsacion larga
+  if (msSuelto < 100 && digitalRead(BUTTON_PIN) == LOW) {
+    Serial.println("Modo vaciado, abriendo tapa");
+    modoVaciado = true;
+    tapaAbierta = true;
+    moverServo(TAPA_ABIERTA);
+    mostrarPantalla();
+    enviarPantalla();
+    guardarEvento("vaciado");
+    esperarQueSuelte();
+    return;
+  }
+
+  if (distancia < 0) {
+    Serial.println("Sin medicion, tapa bloqueada");
+    guardarEvento("bloqueo_sin_medicion");
+  }
+  else if (estadoTacho == "LLENO") {
+    Serial.println("Tacho lleno, tapa bloqueada");
+    guardarEvento("bloqueo_lleno");
   }
   else {
-    aperturaPermitida = true;
-
-    // Abrir la tapa
-    Serial.println("Abriendo tapa...");
+    Serial.println("Abriendo tapa");
     tapaAbierta = true;
-    servoTapa.write(TAPA_ABIERTA);
+    moverServo(TAPA_ABIERTA);
     mostrarPantalla();
 
-    // Registrar la apertura mientras la tapa está abierta
     unsigned long inicio = millis();
+    enviarPantalla();
     guardarEvento("apertura");
-
-    // Mantener abierta hasta completar el tiempo configurado
     while (millis() - inicio < TIEMPO_TAPA_ABIERTA) {
       delay(10);
     }
 
-    // Cerrar la tapa
-    Serial.println("Cerrando tapa...");
-    servoTapa.write(TAPA_CERRADA);
+    Serial.println("Cerrando tapa");
+    moverServo(TAPA_CERRADA);
     tapaAbierta = false;
-    delay(500);  // Dar tiempo a que la tapa termine de bajar antes de medir
+    delay(500);  // que termine de bajar antes de medir
     mostrarPantalla();
   }
 
-  // Esperar a que se suelte el pulsador para no repetir la acción
-  while (digitalRead(BUTTON_PIN) == LOW) {
-    delay(10);
-  }
-  delay(30);
+  esperarQueSuelte();
 }
 
-// ==========================================================================
-// 9. SETUP: CONFIGURACIÓN INICIAL (se ejecuta una sola vez al encender)
-// ==========================================================================
+// ---------- SETUP: se ejecuta una vez al prender ----------
 void setup() {
-  // Monitor serie para ver mensajes en la computadora
   Serial.begin(115200);
 
-  // Pines del sensor y del pulsador
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), alApretarBoton, FALLING);
 
-  // Servo: frecuencia de 50 Hz y pulsos de 500 a 2400 µs; arranca cerrado
   servoTapa.setPeriodHertz(50);
   servoTapa.attach(SERVO_PIN, 500, 2400);
   servoTapa.write(TAPA_CERRADA);
+  delay(500);
+  apagarServo();  // queda apagado hasta que se apriete el boton
 
-  // Pantalla OLED por I2C en los pines 8 (SDA) y 9 (SCL)
   Wire.begin(SDA_PIN, SCL_PIN);
   u8g2.begin();
-
   u8g2.clearBuffer();
   u8g2.setFont(u8g2_font_6x12_tf);
   u8g2.drawStr(10, 28, "Iniciando tacho...");
   u8g2.drawStr(10, 43, "Conectando WiFi");
   u8g2.sendBuffer();
 
-  // Conexión WiFi (si falla, el tacho funciona igual sin guardar datos)
   conectarWiFi();
 }
 
-// ==========================================================================
-// 10. LOOP: BUCLE PRINCIPAL (se repite mientras el ESP32 esté encendido)
-// ==========================================================================
+// ---------- LOOP: se repite todo el tiempo ----------
+// medir -> calcular estado -> atender el boton -> mostrar -> guardar en la nube
 void loop() {
-  // 1) Medir y calcular el estado del tacho
   distancia = medirDistancia();
   actualizarEstado();
-
-  // 2) Atender el pulsador (abrir o bloquear la tapa)
   controlarTapa();
-
-  // 3) Actualizar la pantalla
   mostrarPantalla();
 
-  // 4) Guardar la medición si pasó el intervalo o si el nivel cambió bastante
-  //    (con al menos 3 segundos entre envíos para no saturar la red)
-  unsigned long tiempoDesdeEnvio = millis() - ultimoEnvio;
-  bool pasoElIntervalo = tiempoDesdeEnvio >= INTERVALO_ENVIO;
-  bool cambioElNivel = ultimoNivelEnviado < 0 ||
-                       abs(nivelLlenado - ultimoNivelEnviado) >= CAMBIO_MINIMO_NIVEL;
+  // guarda si pasaron 30 seg o si el nivel cambio (minimo 3 seg entre envios)
+  unsigned long desdeEnvio = millis() - ultimoEnvio;
+  bool cambioNivel = ultimoNivelEnviado < 0 ||
+                     abs(nivelLlenado - ultimoNivelEnviado) >= CAMBIO_MINIMO_NIVEL;
 
-  if (distancia >= 0 && (pasoElIntervalo || (cambioElNivel && tiempoDesdeEnvio >= 3000))) {
+  // en modo vaciado la tapa queda abierta y la medicion no sirve, no se guarda
+  if (!modoVaciado && distancia >= 0 && (desdeEnvio >= INTERVALO_ENVIO || (cambioNivel && desdeEnvio >= 3000))) {
     guardarMedicion();
   }
 
-  // 5) Mostrar los datos en el monitor serie
+  // la pantalla de la web: al momento si cambia algo (minimo 1 seg entre envios), y cada 15 seg igual
+  unsigned long desdePantalla = millis() - ultimoEnvioPantalla;
+  bool cambioPantalla = modoPantalla() != ultimoModoPantalla ||
+                        estadoTacho != ultimoEstadoPantalla ||
+                        abs(nivelLlenado - ultimoNivelPantalla) >= 5;
+  if (desdePantalla >= INTERVALO_PANTALLA || (cambioPantalla && desdePantalla >= 1000)) {
+    enviarPantalla();
+  }
+
+  // monitor serie, para ver los valores desde la compu
   Serial.print("Distancia: ");
   Serial.print(distancia);
   Serial.print(" cm | Estado: ");

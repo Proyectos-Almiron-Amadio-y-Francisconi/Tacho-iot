@@ -7,11 +7,11 @@ create table public.mediciones (
   estado text not null
 );
 
--- Eventos de la tapa: apertura o bloqueo por tacho lleno / sin medición
+-- Eventos de la tapa: apertura, vaciado o bloqueo por tacho lleno / sin medición
 create table public.eventos (
   id bigint generated always as identity primary key,
   creado_en timestamptz not null default now(),
-  tipo text not null check (tipo in ('apertura', 'bloqueo_lleno', 'bloqueo_sin_medicion')),
+  tipo text not null check (tipo in ('apertura', 'bloqueo_lleno', 'bloqueo_sin_medicion', 'vaciado')),
   distancia_cm real
 );
 
