@@ -4,7 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Tacho inteligente</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
     body {
       font-family: Arial, Helvetica, sans-serif;
@@ -13,76 +12,89 @@
       margin: 0;
       padding: 30px 16px 50px;
     }
-    main { max-width: 700px; margin: 0 auto; }
-    h1 { margin: 0 0 24px; font-size: 1.9rem; }
-    h2 { margin: 40px 0 6px; font-size: 1.2rem; }
-    .ayuda { color: #555; margin: 0 0 14px; }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { margin: 0; font-size: 2rem; }
+    .subtitulo { margin: 4px 0 30px; color: #555; }
 
-    /* copia de la pantalla OLED del tacho (128 x 64) */
-    .pantalla {
-      background: #000;
-      color: #fff;
-      font-family: "Courier New", monospace;
-      font-size: clamp(14px, 4vw, 20px);
-      line-height: 1.35;
-      width: 100%;
-      max-width: 440px;
-      aspect-ratio: 2 / 1;
-      padding: 12px 16px;
-      box-sizing: border-box;
-      border: 10px solid #1f3d80;
-      border-radius: 6px;
-      display: flex;
-      flex-direction: column;
+    /* estado en grande */
+    #estado { font-size: clamp(2.2rem, 9vw, 3.6rem); font-weight: bold; margin: 0; }
+    #detalle { font-size: 1.1rem; margin: 6px 0 18px; color: #444; }
+
+    /* barra gigante */
+    .barra {
+      height: 90px;
+      background: #fff;
+      border: 3px solid #333;
+      border-radius: 10px;
+      overflow: hidden;
     }
-    .pantalla .titulo { display: flex; justify-content: space-between; border-bottom: 2px solid #fff; margin-bottom: 4px; }
-    .barra { border: 2px solid #fff; height: 0.9em; padding: 2px; margin: 3px 0; }
-    .barra div { background: #fff; height: 100%; width: 0; }
-    .pantalla.apagada { color: #777; }
+    #relleno { height: 100%; width: 0; transition: width .6s, background .6s; }
+    .porcentaje { display: flex; justify-content: space-between; margin-top: 6px; color: #555; }
+    #numero { font-size: 1.6rem; font-weight: bold; color: #222; }
 
-    .estado { margin-top: 14px; font-size: 1.05rem; }
-    .lleno { color: #b3261e; font-weight: bold; }
-    .medio { color: #b07a00; font-weight: bold; }
-    .vacio { color: #2a7a46; font-weight: bold; }
+    .verde { color: #23863f; }
+    .amarillo { color: #c99700; }
+    .rojo { color: #c62828; }
+    .gris { color: #777; }
+    .azul { color: #1f5fbf; }
 
-    .caja { background: #fff; border: 1px solid #ccc; padding: 12px; }
+    /* aviso de tapa bloqueada */
+    #bloqueo {
+      display: none;
+      margin-top: 18px;
+      padding: 14px;
+      background: #c62828;
+      color: #fff;
+      font-size: 1.2rem;
+      font-weight: bold;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    button {
+      margin-top: 36px;
+      padding: 10px 16px;
+      font-size: 1rem;
+      border: 1px solid #888;
+      border-radius: 6px;
+      background: #fff;
+      cursor: pointer;
+    }
+    #historial { display: none; margin-top: 12px; }
     table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #ccc; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #ddd; }
     th { background: #e4e7e4; }
-    .num { text-align: right; }
 
     footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #ccc; color: #555; font-size: .9rem; }
     footer p { margin: 4px 0; }
-    #conexion.error { color: #b3261e; font-weight: bold; }
   </style>
 </head>
 <body>
   <main>
     <h1>Tacho inteligente</h1>
+    <p class="subtitulo">Proyecto final de Internet de las Cosas</p>
 
-    <!-- Muestra lo mismo que la pantalla del tacho -->
-    <div class="pantalla" id="pantalla">
-      <div class="titulo"><span>TACHO INTELIGENTE</span><span id="oledWifi"></span></div>
-      <div id="linea1">Esperando datos...</div>
-      <div id="linea2"></div>
-      <div class="barra" id="barra"><div id="relleno"></div></div>
-      <div id="linea3"></div>
+    <p id="estado" class="gris">Cargando...</p>
+    <p id="detalle">Esperando datos del tacho.</p>
+
+    <div class="barra"><div id="relleno"></div></div>
+    <div class="porcentaje">
+      <span>Espacio ocupado</span>
+      <span id="numero">-</span>
     </div>
-    <p class="estado" id="estado">Todavía no llegaron datos del tacho.</p>
 
-    <h2>Historial de llenado</h2>
-    <p class="ayuda">Últimas 60 mediciones guardadas. El tacho guarda una cada 30 segundos, o antes si el nivel cambia 5 %.</p>
-    <div class="caja"><canvas id="grafico" height="150"></canvas></div>
+    <div id="bloqueo">Tapa bloqueada: no se puede tirar más basura</div>
 
-    <h2>Uso de la tapa</h2>
-    <p class="ayuda" id="contador">Aperturas y bloqueos de las últimas 24 horas.</p>
-    <table>
-      <thead><tr><th>Fecha y hora</th><th>Qué pasó</th><th class="num">Distancia</th></tr></thead>
-      <tbody id="eventos"><tr><td colspan="3">Todavía no se usó la tapa.</td></tr></tbody>
-    </table>
+    <button id="botonHistorial">Ver historial</button>
+    <div id="historial">
+      <table>
+        <thead><tr><th>Hora</th><th>Ocupado</th><th>Estado</th></tr></thead>
+        <tbody id="filas"></tbody>
+      </table>
+    </div>
 
     <footer>
-      <p id="conexion">Conectando con la base de datos...</p>
+      <p id="actualizado">Conectando con la base de datos...</p>
       <p>Internet de las Cosas, ISEC. Almirón, Amadio y Francisconi.</p>
     </footer>
   </main>
@@ -95,160 +107,110 @@
     // si el tacho no manda nada en 30 seg, lo damos por desconectado
     const SIN_DATOS_DESPUES_DE = 30;
 
-    const COLORES = { "LLENO": "#b3261e", "Casi lleno": "#e0661b", "Nivel intermedio": "#d49a00", "Con espacio": "#2a7a46" };
-    const EVENTOS = {
-      apertura: "Se abrió la tapa",
-      vaciado: "Se abrió para vaciar",
-      bloqueo_lleno: "No se abrió: tacho lleno",
-      bloqueo_sin_medicion: "No se abrió: el sensor no midió"
-    };
+    const COLORES = { verde: "#23863f", amarillo: "#e0b400", rojo: "#c62828" };
 
-    let ultimaPantalla = null;
+    let ultimo = null;
 
     async function consultar(tabla, filtros) {
       const respuesta = await fetch(`${SUPABASE_URL}/rest/v1/${tabla}?${filtros}`, {
-        headers: { apikey: SUPABASE_CLAVE, Prefer: "count=exact" }
+        headers: { apikey: SUPABASE_CLAVE }
       });
       if (!respuesta.ok) throw new Error("Supabase respondió " + respuesta.status);
-      const total = Number((respuesta.headers.get("content-range") || "/0").split("/")[1]) || 0;
-      return { datos: await respuesta.json(), total };
+      return respuesta.json();
     }
 
-    function segundosDesde(fecha) {
-      return Math.max(0, Math.round((Date.now() - new Date(fecha)) / 1000));
+    // Elige el color según qué tan lleno está
+    function colorSegun(nivel) {
+      if (nivel < 30) return "verde";
+      if (nivel < 60) return "amarillo";
+      return "rojo";
     }
 
-    function texto(id, valor) {
-      document.getElementById(id).textContent = valor;
+    function mostrarEstado(texto, clase, detalle) {
+      const estado = document.getElementById("estado");
+      estado.textContent = texto;
+      estado.className = clase;
+      document.getElementById("detalle").textContent = detalle;
     }
 
-    // Arma la pantalla igual que mostrarPantalla() del ESP32
-    function dibujarPantalla() {
-      const p = ultimaPantalla;
-      const caja = document.getElementById("pantalla");
-      const barra = document.getElementById("barra");
-      if (!p) return;
+    // Dibuja el estado actual del tacho
+    function dibujar() {
+      if (!ultimo) return;
+      const segundos = Math.max(0, Math.round((Date.now() - new Date(ultimo.actualizado_en)) / 1000));
+      const relleno = document.getElementById("relleno");
+      const nivel = ultimo.nivel_pct;
+      const bloqueo = document.getElementById("bloqueo");
 
-      const segundos = segundosDesde(p.actualizado_en);
-      const conectado = segundos < SIN_DATOS_DESPUES_DE;
-      caja.classList.toggle("apagada", !conectado);
-      texto("oledWifi", conectado ? "W" : "");
+      document.getElementById("actualizado").textContent = `Último dato hace ${segundos} s.`;
+      bloqueo.style.display = "none";
 
-      if (!conectado) {
-        texto("linea1", "Tacho sin conexion");
-        texto("linea2", `Ultimo dato hace ${segundos} s`);
-        texto("linea3", "");
-        barra.style.visibility = "hidden";
-        texto("estado", "El tacho no está mandando datos. Revisá que esté prendido y con WiFi.");
+      // sin conexión
+      if (segundos >= SIN_DATOS_DESPUES_DE) {
+        mostrarEstado("Sin conexión", "gris", "El tacho no está mandando datos. Revisá que esté prendido y con WiFi.");
+        relleno.style.background = "#bbb";
         return;
       }
 
-      if (p.modo === "vaciado" && p.nivel_pct == null) {
-        texto("linea1", "MODO VACIADO");
-        texto("linea2", "Sacar la bolsa");
-        texto("linea3", "Apretar para cerrar");
-        barra.style.visibility = "hidden";
-      } else if (p.modo === "vaciado") {
-        texto("linea1", "MODO VACIADO");
-        texto("linea2", `Capacidad: ${p.nivel_pct}%`);
-        barra.style.visibility = "visible";
-        document.getElementById("relleno").style.width = p.nivel_pct + "%";
-        texto("linea3", "Apretar para cerrar");
-      } else if (p.modo === "sin_medicion") {
-        texto("linea1", "Sin medicion valida");
-        texto("linea2", "Revisar sensor");
-        texto("linea3", "");
-        barra.style.visibility = "hidden";
+      // la barra
+      if (nivel == null) {
+        relleno.style.width = "0";
+        document.getElementById("numero").textContent = "-";
       } else {
-        texto("linea1", `Distancia: ${Number(p.distancia_cm).toFixed(1)} cm`);
-        texto("linea2", `Capacidad: ${p.nivel_pct}%`);
-        barra.style.visibility = "visible";
-        document.getElementById("relleno").style.width = p.nivel_pct + "%";
-        if (p.estado === "LLENO") texto("linea3", "LLENO! VACIAR TACHO");
-        else if (p.modo === "tapa_abierta") texto("linea3", "Tapa abierta");
-        else if (p.estado === "Casi lleno") texto("linea3", "Casi lleno");
-        else if (p.estado === "Nivel intermedio") texto("linea3", "Nivel intermedio");
-        else texto("linea3", "Hay espacio disponible");
+        relleno.style.width = nivel + "%";
+        relleno.style.background = COLORES[colorSegun(nivel)];
+        document.getElementById("numero").textContent = nivel + "%";
       }
 
-      // frase de abajo de la pantalla
-      let frase;
-      if (p.modo === "vaciado") frase = `El tacho está en <span class="medio">modo vaciado</span>${p.nivel_pct == null ? "" : ` (${p.nivel_pct}%)`}.`;
-      else if (p.modo === "sin_medicion") frase = 'El sensor <span class="lleno">no está midiendo</span>.';
-      else if (p.estado === "LLENO") frase = 'El tacho está <span class="lleno">lleno</span>.';
-      else if (p.estado === "Casi lleno") frase = `El tacho está <span class="lleno">casi lleno</span> (${p.nivel_pct}%).`;
-      else if (p.estado === "Nivel intermedio") frase = `El tacho está <span class="medio">al ${p.nivel_pct}%</span>.`;
-      else frase = `El tacho <span class="vacio">tiene espacio</span> (${p.nivel_pct}%).`;
-      document.getElementById("estado").innerHTML = `${frase} Último dato hace ${segundos} s.`;
+      // el texto grande
+      if (ultimo.modo === "vaciado") {
+        mostrarEstado("Vaciando", "azul", "Alguien está vaciando el tacho.");
+      } else if (ultimo.modo === "sin_medicion") {
+        mostrarEstado("Sin medición", "gris", "El sensor no está midiendo.");
+      } else if (nivel >= 90) {
+        mostrarEstado("Tacho lleno", "rojo", "Hay que vaciarlo.");
+        bloqueo.style.display = "block";
+      } else if (nivel >= 60) {
+        mostrarEstado("Casi lleno", "rojo", "Conviene vaciarlo pronto.");
+      } else if (nivel >= 30) {
+        mostrarEstado("Por la mitad", "amarillo", "Todavía entra basura.");
+      } else {
+        mostrarEstado("Con espacio", "verde", "Hay lugar de sobra.");
+      }
     }
 
-    // La pantalla se pide cada 2 segundos
-    async function actualizarPantalla() {
+    // Pide el estado actual cada 2 segundos
+    async function actualizar() {
       try {
-        const { datos } = await consultar("pantalla", "select=*&id=eq.1");
-        if (datos[0]) ultimaPantalla = datos[0];
-        dibujarPantalla();
-        document.getElementById("conexion").className = "";
-        texto("conexion", "Conectado con la base de datos.");
+        const datos = await consultar("pantalla", "select=*&id=eq.1");
+        if (datos[0]) ultimo = datos[0];
+        dibujar();
       } catch (error) {
-        document.getElementById("conexion").className = "error";
-        texto("conexion", "No se pudo leer la base de datos. La página vuelve a intentar sola.");
+        document.getElementById("actualizado").textContent = "No se pudo leer la base de datos. La página vuelve a intentar sola.";
         console.error(error);
       }
     }
 
-    const grafico = new Chart(document.getElementById("grafico"), {
-      type: "bar",
-      data: { labels: [], datasets: [{ data: [], backgroundColor: [] }] },
-      options: {
-        animation: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.raw + "% lleno" } } },
-        scales: {
-          y: { min: 0, max: 100, ticks: { callback: v => v + "%" } },
-          x: { ticks: { maxTicksLimit: 6 } }
-        }
-      }
+    // El historial solo se carga cuando se abre
+    async function cargarHistorial() {
+      const mediciones = await consultar("mediciones", "select=*&order=creado_en.desc&limit=15");
+      document.getElementById("filas").innerHTML = mediciones.map(m => {
+        const hora = new Date(m.creado_en).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        return `<tr><td>${hora}</td><td>${m.nivel_pct}%</td><td>${m.estado}</td></tr>`;
+      }).join("") || '<tr><td colspan="3">Todavía no hay mediciones.</td></tr>';
+    }
+
+    document.getElementById("botonHistorial").addEventListener("click", () => {
+      const caja = document.getElementById("historial");
+      const boton = document.getElementById("botonHistorial");
+      const abrir = caja.style.display !== "block";
+      caja.style.display = abrir ? "block" : "none";
+      boton.textContent = abrir ? "Ocultar historial" : "Ver historial";
+      if (abrir) cargarHistorial().catch(console.error);
     });
 
-    // El historial y los eventos se piden cada 5 segundos
-    async function actualizarHistorial() {
-      try {
-        const desde = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-        const [mediciones, eventos, aperturas, bloqueos] = await Promise.all([
-          consultar("mediciones", "select=*&order=creado_en.desc&limit=60"),
-          consultar("eventos", "select=*&order=creado_en.desc&limit=20"),
-          consultar("eventos", `select=id&tipo=in.(apertura,vaciado)&creado_en=gte.${desde}&limit=1`),
-          consultar("eventos", `select=id&tipo=in.(bloqueo_lleno,bloqueo_sin_medicion)&creado_en=gte.${desde}&limit=1`)
-        ]);
-
-        const orden = [...mediciones.datos].reverse();
-        grafico.data.labels = orden.map(m => new Date(m.creado_en).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
-        grafico.data.datasets[0].data = orden.map(m => m.nivel_pct);
-        grafico.data.datasets[0].backgroundColor = orden.map(m => COLORES[m.estado] || "#888");
-        grafico.update();
-
-        texto("contador", `En las últimas 24 horas la tapa se abrió ${aperturas.total} veces y se bloqueó ${bloqueos.total}.`);
-
-        const tabla = document.getElementById("eventos");
-        if (eventos.datos.length === 0) {
-          tabla.innerHTML = '<tr><td colspan="3">Todavía no se usó la tapa.</td></tr>';
-        } else {
-          tabla.innerHTML = eventos.datos.map(e => {
-            const fecha = new Date(e.creado_en).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-            const distancia = e.distancia_cm == null ? "-" : Number(e.distancia_cm).toFixed(1) + " cm";
-            return `<tr><td>${fecha}</td><td>${EVENTOS[e.tipo] || e.tipo}</td><td class="num">${distancia}</td></tr>`;
-          }).join("");
-        }
-      } catch (error) {
-        console.error(error);
-      }
-    }
-
-    actualizarPantalla();
-    actualizarHistorial();
-    setInterval(actualizarPantalla, 2000);
-    setInterval(actualizarHistorial, 5000);
-    setInterval(dibujarPantalla, 1000);  // para que el "hace X s" avance solo
+    actualizar();
+    setInterval(actualizar, 2000);
+    setInterval(dibujar, 1000);  // para que el "hace X s" avance solo
   </script>
 </body>
 </html>
