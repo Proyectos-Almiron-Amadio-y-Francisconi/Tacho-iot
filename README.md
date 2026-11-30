@@ -6,7 +6,7 @@ Integrantes: Almirón, Amadio, Francisconi.
 ## Descripción
 Tacho de basura inteligente que mide su nivel de llenado con un sensor ultrasónico, lo muestra en una pantalla OLED y abre la tapa con un servomotor al presionar un pulsador. Si el tacho está lleno o el sensor no mide, bloquea la apertura.
 
-Por WiFi guarda las mediciones y los eventos de la tapa en una base de datos **Supabase**, y una **página web** muestra el estado actual, el historial de llenado y las aperturas.
+Por WiFi guarda las mediciones y los eventos de la tapa en una base de datos **Supabase**, y una **página web** muestra qué tan lleno está el tacho.
 
 ## Componentes
 - ESP32-S3 (placa tipo DevKitC con 2 puertos USB-C)
@@ -65,7 +65,7 @@ La clave usada es pública ("publishable"): las reglas de la base de datos (RLS)
 Si no hay WiFi, el tacho sigue funcionando y solo deja de guardar datos. En modo vaciado no se guardan mediciones, porque con la tapa abierta la lectura no es válida.
 
 ## Página web
-`web/index.html` muestra una copia de la pantalla del tacho (se actualiza cada 2 segundos desde la tabla `pantalla`), un gráfico del historial, la cantidad de aperturas y bloqueos de las últimas 24 horas y los últimos eventos de la tapa (cada 5 segundos). Si el tacho no manda datos en 30 segundos, la página avisa que está sin conexión.
+`web/index.html` muestra en grande el estado del tacho y una barra de colores con el espacio ocupado (verde hasta 30 %, amarillo hasta 60 %, rojo desde 60 %; desde 90 % avisa que la tapa está bloqueada). Se actualiza cada 2 segundos desde la tabla `pantalla`. Con el botón "Ver historial" se ven las últimas mediciones guardadas. Si el tacho no manda datos en 30 segundos, la página avisa que está sin conexión.
 
 ## Librerías
 U8g2 y ESP32Servo (se instalan desde el gestor de librerías). WiFi, WiFiClientSecure y HTTPClient vienen con el paquete de placas ESP32.
