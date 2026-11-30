@@ -1,21 +1,28 @@
 // Tacho de basura inteligente - ESP32-S3
 // Internet de las Cosas - ISEC
 // Almirón, Amadio, Francisconi
+//
+// Mide el nivel de llenado con un sensor ultrasonico, lo muestra en una
+// pantalla OLED y abre la tapa con un servo al apretar el boton.
+// Si el tacho esta lleno bloquea la tapa. Por WiFi guarda las mediciones
+// y los eventos en Supabase, y una pagina web los muestra.
 
+// ---------- LIBRERIAS ----------
 #include <Arduino.h>
-#include <Wire.h>
-#include <U8g2lib.h>
-#include <ESP32Servo.h>
-#include <WiFi.h>
-#include <WiFiClientSecure.h>
-#include <HTTPClient.h>
+#include <Wire.h>              // comunicacion I2C con la pantalla
+#include <U8g2lib.h>           // dibujar texto y graficos en la pantalla OLED
+#include <ESP32Servo.h>        // manejar el servo con la señal PWM del ESP32
+#include <WiFi.h>              // conectarse a la red WiFi
+#include <WiFiClientSecure.h>  // conexion HTTPS (Supabase usa https)
+#include <HTTPClient.h>        // mandar los datos con pedidos HTTP POST
 
+// ---------- CONFIGURACION DE RED Y BASE DE DATOS ----------
 // WiFi: primero prueba la red de la facultad y, si no conecta, el celular
 const char* WIFI_NOMBRES[] = {"ISEC WF", "AMADIO_WIFI"};
 const char* WIFI_CLAVES[] = {"isec2020", "12345678"};
 const int CANTIDAD_REDES = 2;
 
-// Supabase
+// Supabase: direccion del proyecto y clave publica (solo permite agregar y leer)
 const char* SUPABASE_URL = "https://eziixrgiylgtlogvzwei.supabase.co";
 const char* SUPABASE_CLAVE = "sb_publishable_maR2-F0iGmQSIB7WFvdx3Q_tGbgD7fa";
 
@@ -23,7 +30,8 @@ const unsigned long INTERVALO_ENVIO = 30000;  // guarda cada 30 seg
 const int CAMBIO_MINIMO_NIVEL = 5;            // o si el nivel cambia 5%
 const unsigned long INTERVALO_PANTALLA = 15000;  // la web recibe la pantalla cada 15 seg, o al momento si cambia
 
-// Pantalla OLED 1.3" (SH1106)
+// ---------- COMPONENTES Y PINES ----------
+// Pantalla OLED 1.3" (driver SH1106) por I2C
 U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
 
 // Pines
@@ -46,12 +54,15 @@ const unsigned long TIEMPO_TAPA_ABIERTA = 5000;
 int anguloServo = TAPA_CERRADA;
 const unsigned long TIEMPO_PULSACION_LARGA = 2000;  // mantener 2 seg = modo vaciado
 
-float distancia = -1;
-int nivelLlenado = 0;
+// ---------- VARIABLES DE ESTADO ----------
+// guardan como esta el tacho en cada momento
+float distancia = -1;      // en cm, -1 = el sensor no midio
+int nivelLlenado = 0;      // porcentaje de 0 a 100
 String estadoTacho = "";
 bool tapaAbierta = false;
 bool modoVaciado = false;  // tapa abierta para sacar la bolsa
 
+// ---------- BOTON (INTERRUPCION) ----------
 // el boton se detecta con una interrupcion: aunque el ESP32 este ocupado
 // mandando datos por WiFi, la apretada queda anotada y no se pierde
 volatile bool botonApretado = false;
@@ -64,6 +75,7 @@ void IRAM_ATTR alApretarBoton() {
   }
 }
 
+// control de cuando se guarda una medicion en el historial
 unsigned long ultimoEnvio = 0;
 int ultimoNivelEnviado = -1;
 
@@ -73,7 +85,9 @@ String ultimoModoPantalla = "";
 String ultimoEstadoPantalla = "";
 int ultimoNivelPantalla = -1;
 
+// ---------- FUNCIONES DE RED ----------
 
+// prueba cada red durante 10 seg; si ninguna conecta, el tacho sigue andando sin WiFi
 void conectarWiFi() {
   WiFi.mode(WIFI_STA);
 
@@ -102,7 +116,8 @@ void conectarWiFi() {
   Serial.println("No se pudo conectar a ninguna red, sigue sin WiFi");
 }
 
-// manda un registro a una tabla de Supabase
+// manda un registro (en formato JSON) a una tabla de Supabase por HTTP POST.
+// devuelve true si se guardo (respuesta 2xx)
 bool enviarASupabase(const char* tabla, const String& json) {
   if (WiFi.status() != WL_CONNECTED) {
     WiFi.reconnect();
@@ -140,6 +155,7 @@ bool enviarASupabase(const char* tabla, const String& json) {
   return false;
 }
 
+// guarda distancia, nivel y estado en la tabla mediciones (historial)
 void guardarMedicion() {
   String json = "{\"distancia_cm\":" + String(distancia, 1) +
                 ",\"nivel_pct\":" + String(nivelLlenado) +
@@ -190,6 +206,9 @@ void enviarPantalla() {
   ultimoNivelPantalla = nivelLlenado;
 }
 
+// ---------- SENSOR ULTRASONICO ----------
+
+// manda un pulso de 10 microsegundos por TRIG y mide cuanto tarda el eco en ECHO
 float medirUnaVez() {
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
@@ -238,6 +257,7 @@ float medirDistancia() {
   return lecturas[cantidad / 2];
 }
 
+// ---------- ESTADO DEL TACHO ----------
 // 0-29% con espacio, 30-59% intermedio, 60-89% casi lleno, 90% o mas lleno
 void actualizarEstado() {
   if (distancia < 0) {
@@ -261,6 +281,8 @@ void actualizarEstado() {
   }
 }
 
+// ---------- PANTALLA OLED ----------
+// dibuja la pantalla segun el estado: modo vaciado, sin medicion o normal
 void mostrarPantalla() {
   u8g2.clearBuffer();
   u8g2.setFont(u8g2_font_6x12_tf);
@@ -321,6 +343,8 @@ void mostrarPantalla() {
   u8g2.sendBuffer();
 }
 
+// ---------- SERVO Y TAPA ----------
+
 // con la tapa cerrada el servo se apaga: no zumba ni gasta corriente.
 // deja el pin de la señal en 0 para que el servo no agarre ruido
 void apagarServo() {
@@ -350,6 +374,7 @@ void moverServo(int destino) {
   }
 }
 
+// espera a que suelten el boton y recien ahi acepta otra apretada
 void esperarQueSuelte() {
   while (digitalRead(BUTTON_PIN) == LOW) {
     delay(10);
@@ -431,6 +456,7 @@ void controlarTapa() {
   esperarQueSuelte();
 }
 
+// ---------- SETUP: se ejecuta una vez al prender ----------
 void setup() {
   Serial.begin(115200);
 
@@ -456,6 +482,8 @@ void setup() {
   conectarWiFi();
 }
 
+// ---------- LOOP: se repite todo el tiempo ----------
+// medir -> calcular estado -> atender el boton -> mostrar -> guardar en la nube
 void loop() {
   distancia = medirDistancia();
   actualizarEstado();
@@ -481,6 +509,7 @@ void loop() {
     enviarPantalla();
   }
 
+  // monitor serie, para ver los valores desde la compu
   Serial.print("Distancia: ");
   Serial.print(distancia);
   Serial.print(" cm | Estado: ");
