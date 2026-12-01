@@ -87,33 +87,39 @@ int ultimoNivelPantalla = -1;
 
 // ---------- FUNCIONES DE RED ----------
 
+// escribe un mensaje en el monitor serie, solo si hay lugar para mandarlo.
+// si la compu esta prendida pero nadie tiene abierto el monitor, no hay lugar:
+// antes el ESP32 se quedaba esperando ahi y todo andaba con lag
+void mensaje(const String& texto) {
+  if (Serial.availableForWrite() >= (int)texto.length() + 2) {
+    Serial.println(texto);
+  }
+}
+
 // prueba cada red durante 10 seg; si ninguna conecta, el tacho sigue andando sin WiFi
 void conectarWiFi() {
   WiFi.mode(WIFI_STA);
 
   for (int i = 0; i < CANTIDAD_REDES; i++) {
-    Serial.print("Conectando a ");
-    Serial.print(WIFI_NOMBRES[i]);
+    mensaje(String("Conectando a ") + WIFI_NOMBRES[i]);
     WiFi.begin(WIFI_NOMBRES[i], WIFI_CLAVES[i]);
 
     // espera 10 seg como maximo por cada red
     unsigned long inicio = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - inicio < 10000) {
       delay(500);
-      Serial.print(".");
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-      Serial.print("\nConectado. IP: ");
-      Serial.println(WiFi.localIP());
+      mensaje("Conectado. IP: " + WiFi.localIP().toString());
       return;
     }
 
-    Serial.println("\nNo conecto, pruebo la siguiente");
+    mensaje("No conecto, pruebo la siguiente");
     WiFi.disconnect();
   }
 
-  Serial.println("No se pudo conectar a ninguna red, sigue sin WiFi");
+  mensaje("No se pudo conectar a ninguna red, sigue sin WiFi");
 }
 
 // manda un registro (en formato JSON) a una tabla de Supabase por HTTP POST.
@@ -143,15 +149,11 @@ bool enviarASupabase(const char* tabla, const String& json) {
   http.end();
 
   if (codigo >= 200 && codigo < 300) {
-    Serial.print("Guardado en ");
-    Serial.println(tabla);
+    mensaje(String("Guardado en ") + tabla);
     return true;
   }
 
-  Serial.print("Error al guardar en ");
-  Serial.print(tabla);
-  Serial.print(": ");
-  Serial.println(codigo);
+  mensaje(String("Error al guardar en ") + tabla + ": " + codigo);
   return false;
 }
 
@@ -390,7 +392,7 @@ void controlarTapa() {
 
   // si esta en modo vaciado, apretar cierra la tapa
   if (modoVaciado) {
-    Serial.println("Fin del vaciado, cerrando tapa");
+    mensaje("Fin del vaciado, cerrando tapa");
     moverServo(TAPA_CERRADA);
     modoVaciado = false;
     tapaAbierta = false;
@@ -414,7 +416,7 @@ void controlarTapa() {
 
   // si llego a los 2 seg y lo sigue apretando, es pulsacion larga
   if (msSuelto < 100 && digitalRead(BUTTON_PIN) == LOW) {
-    Serial.println("Modo vaciado, abriendo tapa");
+    mensaje("Modo vaciado, abriendo tapa");
     modoVaciado = true;
     tapaAbierta = true;
     moverServo(TAPA_ABIERTA);
@@ -426,15 +428,15 @@ void controlarTapa() {
   }
 
   if (distancia < 0) {
-    Serial.println("Sin medicion, tapa bloqueada");
+    mensaje("Sin medicion, tapa bloqueada");
     guardarEvento("bloqueo_sin_medicion");
   }
   else if (estadoTacho == "LLENO") {
-    Serial.println("Tacho lleno, tapa bloqueada");
+    mensaje("Tacho lleno, tapa bloqueada");
     guardarEvento("bloqueo_lleno");
   }
   else {
-    Serial.println("Abriendo tapa");
+    mensaje("Abriendo tapa");
     tapaAbierta = true;
     moverServo(TAPA_ABIERTA);
     mostrarPantalla();
@@ -446,7 +448,7 @@ void controlarTapa() {
       delay(10);
     }
 
-    Serial.println("Cerrando tapa");
+    mensaje("Cerrando tapa");
     moverServo(TAPA_CERRADA);
     tapaAbierta = false;
     delay(500);  // que termine de bajar antes de medir
@@ -510,13 +512,8 @@ void loop() {
   }
 
   // monitor serie, para ver los valores desde la compu
-  Serial.print("Distancia: ");
-  Serial.print(distancia);
-  Serial.print(" cm | Estado: ");
-  Serial.print(estadoTacho);
-  Serial.print(" | Capacidad: ");
-  Serial.print(nivelLlenado);
-  Serial.println("%");
+  mensaje("Distancia: " + String(distancia) + " cm | Estado: " + estadoTacho +
+          " | Capacidad: " + String(nivelLlenado) + "%");
 
   delay(100);
 }
