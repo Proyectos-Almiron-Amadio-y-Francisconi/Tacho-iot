@@ -1,6 +1,6 @@
-# Tacho inteligente (ESP32-S3)
+# Tacho de basura IOT (ESP32-S3)
 
-Examen final de Internet de las Cosas - ISEC.
+Internet de las Cosas - ISEC.
 Integrantes: Almirón, Amadio, Francisconi.
 
 ## Descripción
@@ -16,7 +16,7 @@ Por WiFi guarda las mediciones y los eventos de la tapa en una base de datos **S
 - Pulsador
 - 3 resistencias de 1 kΩ (divisor de tensión para el ECHO)
 - Protoboard (cortada a 40 filas) y cables dupont
-- Cable USB cortado + cargador de 5 V para alimentar el servo
+- Cargador USB doble: un cable USB-A a USB-C para el ESP32 y un cable USB-A cortado para el servo
 - Recipiente: tacho de plástico con forma de casita
 
 ## Conexiones
@@ -47,18 +47,18 @@ Las medidas se configuran al principio del código (`ALTURA_VACIO` y `DISTANCIA_
 - Cada lectura de distancia es la mediana de 5 mediciones, para descartar rebotes del ultrasonido en las paredes.
 
 **Pulsador:**
-- Apretar corto: si hay lugar, el servo abre la tapa (de 10° a 70°, de a 1° para que el movimiento sea suave), espera 5 segundos y la cierra.
-- Mantener 2 segundos: **modo vaciado**. La tapa se abre aunque el tacho esté lleno y queda abierta para sacar la bolsa. Se cierra volviendo a apretar.
+- Apretar corto: si hay lugar, el servo abre la tapa (de 10° a 65°, de a 1° para que el movimiento sea suave), espera 5 segundos y la cierra.
+- Mantener 2 segundos: **modo vaciado**. Indica que el tacho se está vaciando: la tapa queda abierta aunque esté lleno, no se guardan mediciones y el vaciado queda registrado. Se sale volviendo a apretar.
 - Con la tapa cerrada el servo se desactiva, así no zumba ni consume corriente.
 
 ## Persistencia de datos (Supabase)
-El ESP32 envía los datos por HTTP (API REST de Supabase) a dos tablas:
+El ESP32 envía los datos por HTTP (API REST de Supabase) a tres tablas:
 
 | Tabla | Columnas | Cuándo se guarda |
 |---|---|---|
 | `mediciones` | `creado_en`, `distancia_cm`, `nivel_pct`, `estado` | Cada 30 s, o antes si el llenado cambia 5 % o más |
 | `eventos` | `creado_en`, `tipo` (`apertura`, `vaciado`, `bloqueo_lleno`, `bloqueo_sin_medicion`), `distancia_cm` | Cada vez que se presiona el pulsador |
-| `pantalla` | Una sola fila: `modo` (`normal`, `tapa_abierta`, `vaciado`, `sin_medicion`), `distancia_cm`, `nivel_pct`, `estado`, `actualizado_en` | Apenas cambia lo que muestra la pantalla (mínimo 1 s entre envíos), y cada 10 s aunque no cambie |
+| `pantalla` | Una sola fila: `modo` (`normal`, `tapa_abierta`, `vaciado`, `sin_medicion`), `distancia_cm`, `nivel_pct`, `estado`, `actualizado_en` | Apenas cambia lo que muestra la pantalla (mínimo 1 s entre envíos), y cada 15 s aunque no cambie |
 
 La clave usada es pública ("publishable"): las reglas de la base de datos (RLS) solo permiten agregar y leer registros, no modificarlos ni borrarlos. Los scripts de creación están en `supabase/tablas.sql` y `supabase/pantalla.sql`. La tabla `pantalla` también permite actualizar su única fila.
 
@@ -73,18 +73,17 @@ U8g2 y ESP32Servo (se instalan desde el gestor de librerías). WiFi, WiFiClientS
 ## Configuración de la red
 En `sketch.ino`, `WIFI_NOMBRES` y `WIFI_CLAVES` tienen dos redes: primero prueba la de la facultad y, si no se conecta en 10 segundos, prueba el hotspot del celular. Tienen que ser redes de 2,4 GHz.
 
-## Simulación (parcial)
-https://wokwi.com/projects/477807075508506625
-
-La simulación de Wokwi corresponde a la versión del parcial (pantalla SSD1306 y red `Wokwi-GUEST`). La versión final está pensada para el prototipo físico.
+## Links
+- Página web: https://tacho-iot.vercel.app
+- Video del prototipo: https://drive.google.com/file/d/1eDuUgosQmtQg4C5US2e-qjhsSEgpHy4R/view
 
 ## Informe
-https://docs.google.com/document/d/1ySjKrsOBjqif7KxdQ0PrX85FYjqoNrnKRbl9VoBPTlM/edit?tab=t.0
+- PDF en este repositorio: `informe.pdf`
+- Google Docs: https://docs.google.com/document/d/1XJ76yL9jAITHh-4u0fk8uYQ-e8iTvOmXWLu_vh-V_aw/edit
 
 ## Archivos
-- `sketch.ino`: código fuente
-- `diagram.json`: circuito de Wokwi (versión del parcial)
-- `libraries.txt`: librerías de Wokwi
+- `sketch.ino`: código fuente del tacho
+- `informe.pdf`: informe del proyecto
 - `web/index.html`: página web de monitoreo
 - `supabase/tablas.sql`: tablas `mediciones` y `eventos`, con sus reglas
-- `supabase/pantalla.sql`: tabla `pantalla` (estado actual que copia la web)
+- `supabase/pantalla.sql`: tabla `pantalla` (estado actual que muestra la web)
