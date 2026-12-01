@@ -78,7 +78,8 @@ En `sketch.ino`, `WIFI_NOMBRES` y `WIFI_CLAVES` tienen dos redes: primero prueba
 - Video del prototipo: https://drive.google.com/file/d/1eDuUgosQmtQg4C5US2e-qjhsSEgpHy4R/view
 
 ## Informe
-`informe.pdf`
+- PDF en este repositorio: `informe.pdf`
+- Google Docs: https://docs.google.com/document/d/1XJ76yL9jAITHh-4u0fk8uYQ-e8iTvOmXWLu_vh-V_aw/edit
 
 ## Archivos
 - `sketch.ino`: código fuente del tacho
