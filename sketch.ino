@@ -509,14 +509,18 @@ void loop() {
     enviarPantalla();
   }
 
-  // monitor serie, para ver los valores desde la compu
-  Serial.print("Distancia: ");
-  Serial.print(distancia);
-  Serial.print(" cm | Estado: ");
-  Serial.print(estadoTacho);
-  Serial.print(" | Capacidad: ");
-  Serial.print(nivelLlenado);
-  Serial.println("%");
+  // monitor serie, para ver los valores desde la compu.
+  // solo escribe si hay lugar: si la compu esta prendida pero nadie abrio el monitor,
+  // el ESP32 se quedaba esperando y todo andaba lento
+  if (Serial.availableForWrite() > 60) {
+    Serial.print("Distancia: ");
+    Serial.print(distancia);
+    Serial.print(" cm | Estado: ");
+    Serial.print(estadoTacho);
+    Serial.print(" | Capacidad: ");
+    Serial.print(nivelLlenado);
+    Serial.println("%");
+  }
 
   delay(100);
 }
